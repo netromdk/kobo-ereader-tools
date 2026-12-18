@@ -147,14 +147,19 @@ def shelf_exists(cur, name):
 
 
 def create_shelf(cur, name, now):
-  cur.execute(
-    """
-    INSERT INTO Shelf (CreationDate, Id, InternalName, LastModified, Name, Type, _IsDeleted,
-                       _IsVisible, _IsSynced)
-    VALUES (?, ?, ?, ?, ?, '', 'false', 'true', 'false')
-    """,
-    (now, name, name, now, name),
-  )
+  # If shelf is soft-deleted then change set not deleted instead.
+  cur.execute("SELECT _IsDeleted FROM Shelf WHERE Name = ?", (name,),)
+  if is_shelf_deleted(cur.fetchone()):
+    undelete_shelf(cur, name, now)
+  else:
+    cur.execute(
+      """
+      INSERT INTO Shelf (CreationDate, Id, InternalName, LastModified, Name, Type, _IsDeleted,
+                         _IsVisible, _IsSynced)
+      VALUES (?, ?, ?, ?, ?, '', 'false', 'true', 'false')
+      """,
+      (now, name, name, now, name),
+    )
 
 
 def delete_shelf_soft(cur, name, now):
@@ -173,6 +178,22 @@ def delete_shelf_soft(cur, name, now):
     (now, name),
   )
 
+
+def undelete_shelf(cur, name, now):
+  cur.execute(
+    """
+    UPDATE Shelf SET _IsDeleted = 'false', LastModified = ?, _IsSynced = 'false'
+    WHERE Name = ?
+    """,
+    (now, name),
+  )
+  cur.execute(
+    """
+    UPDATE ShelfContent SET _IsDeleted = 'false', DateModified = ?, _IsSynced = 'false'
+    WHERE ShelfName = ?
+    """,
+    (now, name),
+  )
 
 def membership_exists(cur, shelf_name, cid):
   cur.execute(
