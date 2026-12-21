@@ -854,26 +854,7 @@ def apply_tags_to_collections(plan, db_path, dry_run_flag):
 def cmd_tags_to_collections(args):
   db_path = args.db_path
   mount_root = get_mount_root(db_path)
-  calibre_root = getattr(args, "calibre", None)
-  if calibre_root:
-    calibre_root = Path(calibre_root).expanduser().resolve()
-  else:
-    calibre_root = mount_root
-  meta_path = find_metadata_calibre(calibre_root)
-  if not meta_path:
-    meta_path = find_metadata_calibre(mount_root)
-  if not meta_path:
-    print(f"{CALIBRE_METADATA} not found")
-    searched = []
-    p1 = Path(calibre_root) / CALIBRE_METADATA
-    if not p1.is_file():
-      searched.append(str(calibre_root))
-    p2 = Path(mount_root) / CALIBRE_METADATA
-    if not p2.is_file() and str(mount_root) not in searched:
-      searched.append(str(mount_root))
-    if searched:
-      print(f"Searched in {', '.join(searched)}")
-    return 1
+  meta_path = resolve_metadata_path(getattr(args, "calibre", None), mount_root)
   print(f"Using {CALIBRE_METADATA}: {meta_path}")
   books = load_metadata_calibre(meta_path)
   ignore = set()
@@ -891,7 +872,7 @@ def cmd_update(args):
   meta = resolve_metadata_path(getattr(args, "calibre", None), get_mount_root(args.db_path))
   steps = (
     ("series-sync", cmd_series_sync, str(meta)),
-    ("tags-to-collections", cmd_tags_to_collections, str(meta.parent)),
+    ("tags-to-collections", cmd_tags_to_collections, str(meta)),
   )
   for name, func, calibre in steps:
     print(f"=== {name} ===")
