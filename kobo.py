@@ -886,7 +886,7 @@ def cmd_tags_to_collections(args):
       t = t.strip()
       if t:
         ignore.add(t)
-  dry_run_flag = getattr(args, "dry_run", False)
+  dry_run_flag = getattr(args, "dry_run", False) or not getattr(args, "yes", False)
   force = getattr(args, "yes", False)
   plan = plan_tags_to_collections(db_path, mount_root, books, ignore)
   return apply_tags_to_collections(plan, db_path, dry_run_flag, force)
