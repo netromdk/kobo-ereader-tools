@@ -808,7 +808,7 @@ def plan_tags_to_collections(db_path, mount_root, books, ignore):
   }
 
 
-def apply_tags_to_collections(plan, db_path, dry_run_flag, force):
+def apply_tags_to_collections(plan, db_path, dry_run_flag):
   if dry_run_flag:
     for name in plan["to_delete"]:
       print(f"Would remove collection: {name}")
@@ -824,12 +824,6 @@ def apply_tags_to_collections(plan, db_path, dry_run_flag, force):
   if not has_changes:
     print("No changes needed")
     return 0
-  if plan["has_destructive"] and not force:
-    print("Destructive changes detected:")
-    for name in plan["to_delete"]:
-      print(f"  Would remove collection: {name}")
-    print("Use --yes to apply destructive changes")
-    return 1
   backup = backup_path(db_path)
   shutil.copy2(db_path, backup)
   print(f"Backed up to {backup}")
@@ -887,9 +881,8 @@ def cmd_tags_to_collections(args):
       if t:
         ignore.add(t)
   dry_run_flag = getattr(args, "dry_run", False) or not getattr(args, "yes", False)
-  force = getattr(args, "yes", False)
   plan = plan_tags_to_collections(db_path, mount_root, books, ignore)
-  return apply_tags_to_collections(plan, db_path, dry_run_flag, force)
+  return apply_tags_to_collections(plan, db_path, dry_run_flag)
 
 
 def cmd_update(args):
