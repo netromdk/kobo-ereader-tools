@@ -895,7 +895,6 @@ def cmd_update(args):
     print(f"=== {name} ===")
     step = argparse.Namespace(**vars(args))
     step.calibre = calibre
-    step.dry_run = getattr(args, "dry_run", False) or not getattr(args, "yes", False)
     rc = func(step)
     if rc:
       return rc
