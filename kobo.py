@@ -884,6 +884,23 @@ def cmd_tags_to_collections(args):
   return apply_tags_to_collections(plan, db_path, dry_run_flag, force)
 
 
+def cmd_update(args):
+  meta = resolve_metadata_path(getattr(args, "calibre", None), get_mount_root(args.db_path))
+  steps = (
+    ("series-sync", cmd_series_sync, str(meta)),
+    ("tags-to-collections", cmd_tags_to_collections, str(meta.parent)),
+  )
+  for name, func, calibre in steps:
+    print(f"=== {name} ===")
+    step = argparse.Namespace(**vars(args))
+    step.calibre = calibre
+    step.dry_run = getattr(args, "dry_run", False) or not getattr(args, "yes", False)
+    rc = func(step)
+    if rc:
+      return rc
+  return 0
+
+
 def build_parser():
   p = argparse.ArgumentParser(
     prog="kobo.py",
@@ -914,6 +931,20 @@ def build_parser():
     help="Insert DB rows for new books that have series metadata",
   )
   sp_series.set_defaults(func=cmd_series_sync)
+  sp_update = sub.add_parser(
+    "update", aliases=["up"], help="Run series-sync then tags-to-collections"
+  )
+  sp_update.add_argument(
+    "--calibre", help="Path to Calibre library, mount root, or metadata.calibre"
+  )
+  sp_update.add_argument("--dry-run", action="store_true", help="Show changes without applying")
+  sp_update.add_argument("--yes", action="store_true", help="Apply changes")
+  sp_update.add_argument(
+    "--create-missing", "--create", "-m", action="store_true", dest="create_missing",
+    help="Insert DB rows for new books with series metadata",
+  )
+  sp_update.add_argument("--ignore-tags", help="Comma separated tags to ignore")
+  sp_update.set_defaults(func=cmd_update)
   return p
 
 
