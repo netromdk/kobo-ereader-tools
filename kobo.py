@@ -158,19 +158,21 @@ def shelf_exists(cur, name):
 
 
 def create_shelf(cur, name, now):
-  # If shelf is soft-deleted then change set not deleted instead.
-  cur.execute("SELECT _IsDeleted FROM Shelf WHERE Name = ?", (name,),)
-  if is_shelf_deleted(cur.fetchone()):
-    undelete_shelf(cur, name, now)
-  else:
-    cur.execute(
-      """
-      INSERT INTO Shelf (CreationDate, Id, InternalName, LastModified, Name, Type, _IsDeleted,
-                         _IsVisible, _IsSynced)
-      VALUES (?, ?, ?, ?, ?, '', 'false', 'true', 'false')
-      """,
-      (now, name, name, now, name),
-    )
+  # If shelf exists and is soft-deleted then set not deleted instead of adding a row.
+  cur.execute("SELECT Id, _IsDeleted FROM Shelf WHERE Name = ?", (name,))
+  row = cur.fetchone()
+  if row:
+    if is_shelf_deleted(row):
+      undelete_shelf(cur, name, now)
+    return
+  cur.execute(
+    """
+    INSERT INTO Shelf (CreationDate, Id, InternalName, LastModified, Name, Type, _IsDeleted,
+                       _IsVisible, _IsSynced)
+    VALUES (?, ?, ?, ?, ?, '', 'false', 'true', 'false')
+    """,
+    (now, name, name, now, name),
+  )
 
 
 def delete_shelf_soft(cur, name, now):
