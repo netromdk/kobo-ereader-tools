@@ -14,6 +14,7 @@ KOBO_DIR = ".kobo"
 ENV_VAR = "KOBO_DB"
 ONBOARD_PREFIX = "file:///mnt/onboard/"
 CALIBRE_METADATA = "metadata.calibre"
+EBOOK_SUFFIXES = (".epub", ".pdf", ".mobi", ".cbz", ".cbr")
 
 def now_kobo():
   return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -271,6 +272,339 @@ def file_to_content_id(local_path, mount_root):
     return None
   rel_str = str(rel).replace("\\", "/")
   return ONBOARD_PREFIX + rel_str
+
+
+def get_all_content_ids(db_path):
+  conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+  cur = conn.cursor()
+  cur.execute("SELECT ContentID FROM content")
+  ids = set()
+  for (cid,) in cur.fetchall():
+    if not cid:
+      continue
+    ids.add(cid)
+    base = cid.split("#", 1)[0].split("!", 1)[0]
+    ids.add(base)
+    if base.startswith("file://"):
+      ids.add(base[len("file://"):])
+  conn.close()
+  return ids
+
+
+def find_unindexed_ebooks(mount_root, known_ids):
+  found = []
+  root = Path(mount_root).resolve()
+  for current, dirs, files in os.walk(root):
+    dirs[:] = [d for d in dirs if d != KOBO_DIR and not d.startswith(".")]
+    for name in files:
+      if name.startswith("."):
+        continue
+      if not any(name.lower().endswith(suffix) for suffix in EBOOK_SUFFIXES):
+        continue
+      path = Path(current) / name
+      cid = file_to_content_id(path, root)
+      if cid and cid not in known_ids:
+        found.append(path)
+  return sorted(found)
+
+
+def resolve_metadata_path(arg, mount_root):
+  if arg:
+    p = Path(arg).expanduser().resolve()
+    if p.is_file():
+      return p
+    found = find_metadata_calibre(p)
+    if found:
+      return found
+    raise SystemExit(f"{CALIBRE_METADATA} not found under {p}")
+  found = find_metadata_calibre(mount_root)
+  if not found:
+    raise SystemExit(f"{CALIBRE_METADATA} not found under {mount_root}")
+  return found
+
+
+def series_number_text(value):
+  if value is None or value == "":
+    return None
+  if isinstance(value, float) and value.is_integer():
+    return str(int(value))
+  text = str(value)
+  if text.endswith(".0"):
+    return text[:-2]
+  return text
+
+
+def series_number_float(value):
+  if value is None or value == "":
+    return None
+  try:
+    return float(value)
+  except (TypeError, ValueError):
+    return None
+
+
+def content_id_path(cid):
+  if cid and cid.startswith("file://"):
+    return cid[len("file://"):]
+  return cid
+
+
+def load_content_rows_by_path(cur):
+  cur.execute(
+    """
+    SELECT ContentID, Series, SeriesNumber, SeriesNumberFloat, SeriesID
+    FROM content
+    """
+  )
+  rows = {}
+  for row in cur.fetchall():
+    rows.setdefault(content_id_path(row["ContentID"]), []).append(row)
+  return rows
+
+
+def book_name_key(name):
+  if not name:
+    return ""
+  key = str(name).replace("\\", "/").lower()
+  if key.endswith(".kepub.epub"):
+    key = key[:-len(".kepub.epub")] + ".epub"
+  return os.path.basename(key)
+
+
+def build_metadata_index(books):
+  index = {}
+  ambiguous = set()
+  for book in books:
+    key = book_name_key(book.get("lpath"))
+    if not key:
+      continue
+    if key in index:
+      ambiguous.add(key)
+    else:
+      index[key] = book
+  return index, sorted(ambiguous)
+
+
+def mime_type_for_book(path, book):
+  if book and book.get("mime"):
+    return book["mime"]
+  suffixes = {
+    ".epub": "application/x-kobo-epub+zip",
+    ".pdf": "application/pdf",
+    ".mobi": "application/x-mobipocket-ebook",
+    ".cbz": "application/vnd.comicbook+zip",
+    ".cbr": "application/vnd.comicbook-rar",
+  }
+  return suffixes.get(path.suffix.lower(), "application/octet-stream")
+
+
+def plan_create_missing(db_path, mount_root, index, ambiguous):
+  known_ids = get_all_content_ids(db_path)
+  inserts = {}
+  ambiguous_found = []
+  for path in find_unindexed_ebooks(mount_root, known_ids):
+    key = book_name_key(path.name)
+    if key in ambiguous:
+      ambiguous_found.append((path.name, key))
+      continue
+    book = index.get(key)
+    if not book or not book.get("series"):
+      continue
+    cid = file_to_content_id(path, mount_root)
+    if not cid or cid in inserts:
+      continue
+    created = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    title = book.get("title") or path.stem
+    authors = book.get("authors") or []
+    inserts[cid] = {
+      "content_id": cid,
+      "key": key,
+      "values": {
+        "MimeType": mime_type_for_book(path, book),
+        "Title": title,
+        "Attribution": ", ".join(authors),
+        "DateCreated": created,
+        "Series": book["series"],
+        "SeriesID": book["series"],
+        "SeriesNumber": series_number_text(book.get("series_index")),
+        "SeriesNumberFloat": series_number_float(book.get("series_index")),
+        "___FileSize": path.stat().st_size,
+      },
+    }
+  return {"inserts": list(inserts.values()), "ambiguous": ambiguous_found}
+
+
+def insert_content_rows(cur, inserts):
+  for item in inserts:
+    v = item["values"]
+    cur.execute(
+      """
+      INSERT INTO content
+        (ContentID, ContentType, MimeType, Title, Attribution, DateCreated,
+         ___UserID, FavouritesIndex, IsDownloaded, InWishlist, IsSocialEnabled,
+         EpubType, ReadStateSynced, IsInternetArchive, DateAdded, Series,
+         SeriesID, SeriesNumber, SeriesNumberFloat, ___FileSize, ___PercentRead,
+         ReadStatus, Accessibility)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      """,
+      (
+        item["content_id"], "6", v["MimeType"], v["Title"], v["Attribution"],
+        v["DateCreated"], "kepub_user", -1, "true", "FALSE", "true", -1,
+        "true", "false", v["DateCreated"], v["Series"], v["SeriesID"],
+        v["SeriesNumber"], v["SeriesNumberFloat"], v["___FileSize"], 0, 0, -1,
+      ),
+    )
+
+
+def plan_series_sync(db_path, mount_root, books, create_missing=False, inserts=None):
+  conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+  conn.row_factory = sqlite3.Row
+  cur = conn.cursor()
+  rows_by_path = load_content_rows_by_path(cur)
+  inserts = inserts or []
+  inserted_cids = {item["content_id"] for item in inserts}
+  matched_keys = {book_name_key(path) for path in rows_by_path} | {
+    item["key"] for item in inserts
+  }
+  updates = {}
+  missing_file = []
+  missing_db = []
+  unchanged = 0
+
+  for book in books:
+    series = book.get("series")
+    if not series:
+      continue
+    lpath = book.get("lpath")
+    local = find_file_on_mount(mount_root, lpath)
+    cid = file_to_content_id(local, mount_root) if local else None
+    if not cid:
+      if not create_missing or book_name_key(lpath) not in matched_keys:
+        missing_file.append((book.get("title"), lpath))
+      continue
+    rows = rows_by_path.get(content_id_path(cid), [])
+    if not rows:
+      if not create_missing or cid not in inserted_cids:
+        missing_db.append((book.get("title"), cid))
+      continue
+    new_values = {
+      "Series": series,
+      "SeriesID": series,
+      "SeriesNumber": series_number_text(book.get("series_index")),
+      "SeriesNumberFloat": series_number_float(book.get("series_index")),
+    }
+    for row in rows:
+      old_values = {
+        "Series": row["Series"],
+        "SeriesID": row["SeriesID"],
+        "SeriesNumber": row["SeriesNumber"],
+        "SeriesNumberFloat": row["SeriesNumberFloat"],
+      }
+      if old_values == new_values:
+        unchanged += 1
+        continue
+      updates[row["ContentID"]] = {
+        "content_id": row["ContentID"],
+        "old": old_values,
+        "new": new_values,
+      }
+
+  conn.close()
+  return {
+    "updates": list(updates.values()),
+    "missing_file": missing_file,
+    "missing_db": missing_db,
+    "unchanged": unchanged,
+  }
+
+
+def apply_series_sync(plan, db_path, dry_run_flag, yes):
+  if dry_run_flag or not yes:
+    print("Dry run: no changes applied.")
+  for title, lpath in plan["missing_file"]:
+    print(f"File not found (skipped): {title} ({lpath})")
+  for title, cid in plan["missing_db"]:
+    print(f"DB row not found (skipped): {title} ({cid})")
+  for name, key in plan["ambiguous"]:
+    print(f"Ambiguous match (skipped): {name} ({key})")
+
+  has_changes = bool(plan["updates"] or plan["inserts"])
+
+  if dry_run_flag or not yes:
+    for insert in plan["inserts"]:
+      series = insert["values"]["Series"]
+      print(f"Would insert {insert['content_id']} with Series={series!r}")
+    for update in plan["updates"]:
+      print(f"Would update {update['content_id']}: {update['old']} -> {update['new']}")
+    if not has_changes:
+      print("No changes needed")
+    print("Dry run complete. Use --yes to apply series updates.")
+    return 0
+
+  if not has_changes:
+    print("No changes needed")
+    return 0
+
+  ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+  backup = f"{db_path}.{ts}.bak"
+  shutil.copy2(db_path, backup)
+  print(f"Backed up to {backup}")
+
+  conn = sqlite3.connect(str(db_path))
+  conn.row_factory = sqlite3.Row
+  cur = conn.cursor()
+  insert_content_rows(cur, plan["inserts"])
+  for insert in plan["inserts"]:
+    print(f"Inserted {insert['content_id']}")
+  for update in plan["updates"]:
+    new = update["new"]
+    cur.execute(
+      """
+      UPDATE content
+      SET Series = ?, SeriesID = ?, SeriesNumber = ?, SeriesNumberFloat = ?
+      WHERE ContentID = ?
+      """,
+      (
+        new["Series"],
+        new["SeriesID"],
+        new["SeriesNumber"],
+        new["SeriesNumberFloat"],
+        update["content_id"],
+      ),
+    )
+    print(f"Updated {update['content_id']}")
+  conn.commit()
+  conn.close()
+  print(
+    f"Done. Inserted {len(plan['inserts'])} row(s), "
+    f"updated {len(plan['updates'])} content row(s)."
+  )
+  return 0
+
+
+def cmd_series_sync(args):
+  db_path = args.db_path
+  mount_root = get_mount_root(db_path)
+  metadata_path = resolve_metadata_path(getattr(args, "calibre", None), mount_root)
+  print(f"Using {CALIBRE_METADATA}: {metadata_path}")
+  books = load_metadata_calibre(metadata_path)
+  inserts = []
+  skipped_ambiguous = []
+  create_missing = getattr(args, "create_missing", False)
+  if create_missing:
+    index, metadata_ambiguous = build_metadata_index(books)
+    extra = plan_create_missing(db_path, mount_root, index, metadata_ambiguous)
+    inserts = extra["inserts"]
+    skipped_ambiguous = extra["ambiguous"]
+  plan = plan_series_sync(db_path, mount_root, books, create_missing, inserts)
+  plan["inserts"] = inserts
+  plan["ambiguous"] = skipped_ambiguous
+  print(f"Planned updates: {len(plan['updates'])}")
+  print(f"Planned inserts: {len(plan['inserts'])}")
+  print(f"Skipped {plan['unchanged']} unchanged row(s)")
+  return apply_series_sync(
+    plan, db_path, getattr(args, "dry_run", False), getattr(args, "yes", False)
+  )
 
 
 def get_book_info(cur, cid):
@@ -568,6 +902,18 @@ def build_parser():
   sp_tags.add_argument("--yes", action="store_true", help="Apply changes")
   sp_tags.add_argument("--ignore-tags", help="Comma separated tags to ignore")
   sp_tags.set_defaults(func=cmd_tags_to_collections)
+  sp_series = sub.add_parser(
+    "series-sync", aliases=["ss"],
+    help="Sync series metadata from Calibre into the Kobo database"
+  )
+  sp_series.add_argument("--calibre", help="Path to Calibre library or metadata.calibre")
+  sp_series.add_argument("--dry-run", action="store_true", help="Show changes without applying")
+  sp_series.add_argument("--yes", action="store_true", help="Apply series updates")
+  sp_series.add_argument(
+    "--create-missing", "--create", "-m", action="store_true", dest="create_missing",
+    help="Insert DB rows for new books that have series metadata",
+  )
+  sp_series.set_defaults(func=cmd_series_sync)
   return p
 
 
