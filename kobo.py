@@ -20,6 +20,16 @@ def now_kobo():
   return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def backup_path(db_path):
+  base = Path(f"{db_path}.{datetime.now():%Y%m%d_%H%M%S}.bak")
+  path = base
+  n = 1
+  while path.exists():
+    path = Path(f"{base}.{n}")
+    n += 1
+  return str(path)
+
+
 def is_kobo_db(path):
   try:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
@@ -545,8 +555,7 @@ def apply_series_sync(plan, db_path, dry_run_flag, yes):
     print("No changes needed")
     return 0
 
-  ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-  backup = f"{db_path}.{ts}.bak"
+  backup = backup_path(db_path)
   shutil.copy2(db_path, backup)
   print(f"Backed up to {backup}")
 
@@ -821,8 +830,7 @@ def apply_tags_to_collections(plan, db_path, dry_run_flag, force):
       print(f"  Would remove collection: {name}")
     print("Use --yes to apply destructive changes")
     return 1
-  ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-  backup = f"{db_path}.{ts}.bak"
+  backup = backup_path(db_path)
   shutil.copy2(db_path, backup)
   print(f"Backed up to {backup}")
   conn = sqlite3.connect(str(db_path))
