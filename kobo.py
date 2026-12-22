@@ -30,9 +30,17 @@ def backup_path(db_path):
   return str(path)
 
 
+def connect_db(db_path, read_only=True):
+  uri = Path(db_path).resolve().as_uri()
+  mode = "ro" if read_only else "rw"
+  conn = sqlite3.connect(f"{uri}?mode={mode}", uri=True)
+  conn.row_factory = sqlite3.Row
+  return conn
+
+
 def is_kobo_db(path):
   try:
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = connect_db(path)
     cur = conn.cursor()
     cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
     tables = {row[0] for row in cur.fetchall()}
@@ -291,7 +299,7 @@ def file_to_content_id(local_path, mount_root):
 
 
 def get_all_content_ids(db_path):
-  conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+  conn = connect_db(db_path)
   cur = conn.cursor()
   cur.execute("SELECT ContentID FROM content")
   ids = set()
@@ -474,8 +482,7 @@ def insert_content_rows(cur, inserts):
 
 def plan_series_sync(db_path, mount_root, books, create_missing=False, inserts=None,
                      ambiguous=None):
-  conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-  conn.row_factory = sqlite3.Row
+  conn = connect_db(db_path)
   cur = conn.cursor()
   rows_by_path = load_content_rows_by_path(cur)
   inserts = inserts or []
@@ -576,8 +583,7 @@ def apply_series_sync(plan, db_path, dry_run_flag, yes):
   shutil.copy2(db_path, backup)
   print(f"Backed up to {backup}")
 
-  conn = sqlite3.connect(str(db_path))
-  conn.row_factory = sqlite3.Row
+  conn = connect_db(db_path, read_only=False)
   cur = conn.cursor()
   insert_content_rows(cur, plan["inserts"])
   for insert in plan["inserts"]:
@@ -706,8 +712,7 @@ def get_book_info(cur, cid):
 def cmd_collections_list(args):
   db_path = args.db_path
   mount_root = get_mount_root(db_path)
-  conn = sqlite3.connect(str(db_path))
-  conn.row_factory = sqlite3.Row
+  conn = connect_db(db_path)
   cur = conn.cursor()
   filter_name = getattr(args, "name", None)
   if filter_name:
@@ -790,8 +795,7 @@ def plan_tags_to_collections(db_path, mount_root, books, ignore):
     for t in (b.get("tags") or []):
       if t and t not in ignore:
         wanted_tags.add(t)
-  conn = sqlite3.connect(str(db_path))
-  conn.row_factory = sqlite3.Row
+  conn = connect_db(db_path)
   cur = conn.cursor()
   shelves = get_non_deleted_shelves(cur)
   to_delete = []
@@ -850,8 +854,7 @@ def apply_tags_to_collections(plan, db_path, dry_run_flag):
   backup = backup_path(db_path)
   shutil.copy2(db_path, backup)
   print(f"Backed up to {backup}")
-  conn = sqlite3.connect(str(db_path))
-  conn.row_factory = sqlite3.Row
+  conn = connect_db(db_path, read_only=False)
   cur = conn.cursor()
   now = now_kobo()
   for name in plan["to_delete"]:
