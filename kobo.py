@@ -100,13 +100,7 @@ def find_kobo_db(explicit=None, kobo_root=None):
 def is_shelf_deleted(row):
   if row is None:
     return True
-  try:
-    v = row["_IsDeleted"]
-  except Exception:
-    try:
-      v = row[5]
-    except Exception:
-      return False
+  v = row["_IsDeleted"]
   if isinstance(v, bool):
     return v
   if isinstance(v, int):
