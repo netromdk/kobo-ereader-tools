@@ -121,27 +121,6 @@ def is_shelf_deleted(row):
   return False
 
 
-def is_shelf_content_deleted(row):
-  if row is None:
-    return True
-  try:
-    v = row["_IsDeleted"]
-  except Exception:
-    return True
-  if isinstance(v, bool):
-    return v
-  if isinstance(v, int):
-    return v != 0
-  if isinstance(v, str):
-    s = v.strip().lower()
-    if s in ("true", "1", "yes"):
-      return True
-    if s in ("false", "0", "no", ""):
-      return False
-    return False
-  return True
-
-
 def sql_not_deleted(column="_IsDeleted"):
   if column not in {"_IsDeleted", "sc._IsDeleted"}:
     raise ValueError(f"unsupported column: {column}")
@@ -283,7 +262,7 @@ def find_file_on_mount(mount_root, lpath):
   p2 = Path(mount_root) / base
   if p2.is_file():
     return p2
-  for root, dirs, files in os.walk(mount_root):
+  for root, _, files in os.walk(mount_root):
     if base in files:
       return Path(root) / base
   return None
