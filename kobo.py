@@ -526,8 +526,6 @@ def plan_series_sync(db_path, mount_root, books, create_missing=False, inserts=N
 
 
 def apply_series_sync(plan, db_path, dry_run_flag, yes):
-  if dry_run_flag or not yes:
-    print("Dry run: no changes applied.")
   for title, lpath in plan["missing_file"]:
     print(f"File not found (skipped): {title} ({lpath})")
   for title, cid in plan["missing_db"]:
@@ -545,7 +543,8 @@ def apply_series_sync(plan, db_path, dry_run_flag, yes):
       print(f"Would update {update['content_id']}: {update['old']} -> {update['new']}")
     if not has_changes:
       print("No changes needed")
-    print("Dry run complete. Use --yes to apply series updates.")
+    else:
+      print("Dry run complete. Use --yes to apply series updates.")
     return 0
 
   if not has_changes:
@@ -591,7 +590,8 @@ def cmd_series_sync(args):
   db_path = args.db_path
   mount_root = get_mount_root(db_path)
   metadata_path = resolve_metadata_path(getattr(args, "calibre", None), mount_root)
-  print(f"Using {CALIBRE_METADATA}: {metadata_path}")
+  if getattr(args, "show_metadata", True):
+    print(f"Using {CALIBRE_METADATA}: {metadata_path}")
   books = load_metadata_calibre(metadata_path)
   inserts = []
   skipped_ambiguous = []
@@ -809,6 +809,7 @@ def plan_tags_to_collections(db_path, mount_root, books, ignore):
 
 
 def apply_tags_to_collections(plan, db_path, dry_run_flag):
+  has_changes = bool(plan["to_delete"] or plan["to_create"] or plan["to_add"])
   if dry_run_flag:
     for name in plan["to_delete"]:
       print(f"Would remove collection: {name}")
@@ -816,11 +817,11 @@ def apply_tags_to_collections(plan, db_path, dry_run_flag):
       print(f"Would create collection: {tag}")
     for tag, cid in plan["to_add"]:
       print(f"Would add {cid} to {tag}")
-    print("Dry run complete")
+    if not has_changes:
+      print("No changes needed")
+    else:
+      print("Dry run complete")
     return 0
-  has_changes = (len(plan["to_delete"]) > 0 or
-                 len(plan["to_create"]) > 0 or
-                 len(plan["to_add"]) > 0)
   if not has_changes:
     print("No changes needed")
     return 0
@@ -852,7 +853,8 @@ def cmd_tags_to_collections(args):
   db_path = args.db_path
   mount_root = get_mount_root(db_path)
   meta_path = resolve_metadata_path(getattr(args, "calibre", None), mount_root)
-  print(f"Using {CALIBRE_METADATA}: {meta_path}")
+  if getattr(args, "show_metadata", True):
+    print(f"Using {CALIBRE_METADATA}: {meta_path}")
   books = load_metadata_calibre(meta_path)
   ignore = set()
   if getattr(args, "ignore_tags", None):
@@ -867,6 +869,7 @@ def cmd_tags_to_collections(args):
 
 def cmd_update(args):
   meta = resolve_metadata_path(getattr(args, "calibre", None), get_mount_root(args.db_path))
+  print(f"Using {CALIBRE_METADATA}: {meta}")
   steps = (
     ("series-sync", cmd_series_sync, str(meta)),
     ("tags-to-collections", cmd_tags_to_collections, str(meta)),
@@ -875,6 +878,7 @@ def cmd_update(args):
     print(f"=== {name} ===")
     step = argparse.Namespace(**vars(args))
     step.calibre = calibre
+    step.show_metadata = False
     rc = func(step)
     if rc:
       return rc
@@ -935,7 +939,6 @@ def main(argv=None):
   args.db_path = db_path
   print(f"Using SQLite: {db_path}")
   if hasattr(args, "func"):
-    print("---")
     return args.func(args)
   return 0
 
