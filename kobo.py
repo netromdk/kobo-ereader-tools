@@ -134,6 +134,12 @@ def is_shelf_content_deleted(row):
   return True
 
 
+def sql_not_deleted(column="_IsDeleted"):
+  if column not in {"_IsDeleted", "sc._IsDeleted"}:
+    raise ValueError(f"unsupported column: {column}")
+  return f"({column} IS NULL OR {column} IN (0,'0','false',''))"
+
+
 def get_non_deleted_shelves(cur):
   cur.execute("SELECT Name, Id, _IsDeleted FROM Shelf")
   rows = cur.fetchall()
@@ -147,11 +153,10 @@ def get_non_deleted_shelves(cur):
 
 def shelf_exists(cur, name):
   cur.execute(
-    """
+    f"""
     SELECT 1 FROM Shelf
-    WHERE Name = ? AND
-          (_IsDeleted IS NULL OR _IsDeleted IN (0,'0','false'))
-    """,
+    WHERE Name = ? AND {sql_not_deleted()}
+    """,  # nosec B608
     (name,),
   )
   return cur.fetchone() is not None
@@ -210,11 +215,10 @@ def undelete_shelf(cur, name, now):
 
 def membership_exists(cur, shelf_name, cid):
   cur.execute(
-    """
+    f"""
     SELECT 1 FROM ShelfContent
-    WHERE ShelfName = ? AND ContentId = ? AND
-          (_IsDeleted IS NULL OR _IsDeleted IN (0,'0','false'))
-    """,
+    WHERE ShelfName = ? AND ContentId = ? AND {sql_not_deleted()}
+    """,  # nosec B608
     (shelf_name, cid),
   )
   return cur.fetchone() is not None
@@ -733,12 +737,12 @@ def cmd_collections_list(args):
     if filter_name and deleted:
       continue
     cur.execute(
-      """
+      f"""
       SELECT sc.ContentId, sc.DateModified
       FROM ShelfContent sc
       WHERE sc.ShelfName = ?
-        AND (sc._IsDeleted IS NULL OR sc._IsDeleted IN (0,'0','false'))
-      """,
+        AND {sql_not_deleted("sc._IsDeleted")}
+      """,  # nosec B608
       (s["Name"],),
     )
     items = cur.fetchall()
