@@ -468,7 +468,8 @@ def insert_content_rows(cur, inserts):
     )
 
 
-def plan_series_sync(db_path, mount_root, books, create_missing=False, inserts=None):
+def plan_series_sync(db_path, mount_root, books, create_missing=False, inserts=None,
+                     ambiguous=None):
   conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
   conn.row_factory = sqlite3.Row
   cur = conn.cursor()
@@ -478,9 +479,12 @@ def plan_series_sync(db_path, mount_root, books, create_missing=False, inserts=N
   matched_keys = {book_name_key(path) for path in rows_by_path} | {
     item["key"] for item in inserts
   }
+  ambiguous = set(ambiguous or [])
+  ambiguous_seen = set()
   updates = {}
   missing_file = []
   missing_db = []
+  ambiguous_found = []
   unchanged = 0
 
   for book in books:
@@ -488,10 +492,16 @@ def plan_series_sync(db_path, mount_root, books, create_missing=False, inserts=N
     if not series:
       continue
     lpath = book.get("lpath")
+    key = book_name_key(lpath)
+    if key in ambiguous:
+      if key not in ambiguous_seen:
+        ambiguous_found.append((os.path.basename(str(lpath)) or str(lpath), key))
+        ambiguous_seen.add(key)
+      continue
     local = find_file_on_mount(mount_root, lpath)
     cid = file_to_content_id(local, mount_root) if local else None
     if not cid:
-      if not create_missing or book_name_key(lpath) not in matched_keys:
+      if not create_missing or key not in matched_keys:
         missing_file.append((book.get("title"), lpath))
       continue
     rows = rows_by_path.get(content_id_path(cid), [])
@@ -526,6 +536,7 @@ def plan_series_sync(db_path, mount_root, books, create_missing=False, inserts=N
     "updates": list(updates.values()),
     "missing_file": missing_file,
     "missing_db": missing_db,
+    "ambiguous": ambiguous_found,
     "unchanged": unchanged,
   }
 
@@ -602,14 +613,20 @@ def cmd_series_sync(args):
   inserts = []
   skipped_ambiguous = []
   create_missing = getattr(args, "create_missing", False)
+  index, metadata_ambiguous = build_metadata_index(books)
   if create_missing:
-    index, metadata_ambiguous = build_metadata_index(books)
     extra = plan_create_missing(db_path, mount_root, index, metadata_ambiguous)
     inserts = extra["inserts"]
     skipped_ambiguous = extra["ambiguous"]
-  plan = plan_series_sync(db_path, mount_root, books, create_missing, inserts)
+  plan = plan_series_sync(
+    db_path, mount_root, books, create_missing, inserts, metadata_ambiguous
+  )
   plan["inserts"] = inserts
-  plan["ambiguous"] = skipped_ambiguous
+  seen = {item[1] for item in plan.get("ambiguous", [])}
+  for item in skipped_ambiguous:
+    if item[1] not in seen:
+      plan.setdefault("ambiguous", []).append(item)
+      seen.add(item[1])
   print(f"Planned updates: {len(plan['updates'])}")
   print(f"Planned inserts: {len(plan['inserts'])}")
   print(f"Skipped {plan['unchanged']} unchanged row(s)")
