@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 import argparse
 import json
 import os
@@ -1096,7 +1095,3 @@ def main(argv=None):
   if hasattr(args, "func"):
     return args.func(args)
   return 0
-
-
-if __name__ == "__main__":
-  sys.exit(main())
