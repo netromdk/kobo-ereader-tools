@@ -1,7 +1,8 @@
 import os
+from pathlib import Path
 
 from .db import connect_db, is_shelf_deleted, sql_not_deleted
-from .paths import find_file_on_mount, file_to_content_id
+from .paths import find_file_on_mount, file_to_content_id, uri_to_local_path
 
 
 def get_non_deleted_shelves(cur):
@@ -163,6 +164,84 @@ def get_book_info(cur, cid):
     if row and row["BookTitle"]:
       return row["BookTitle"], row["Attribution"]
   return None, None
+
+
+def list_collections(db_path, mount_root, name=None):
+  conn = connect_db(db_path)
+  cur = conn.cursor()
+  filter_name = name
+  if filter_name:
+    cur.execute(
+      """
+      SELECT Name, Id, CreationDate, LastModified, _IsDeleted, _IsVisible, _IsSynced
+      FROM Shelf
+      WHERE Name = ?
+      ORDER BY Name
+      """,
+      (filter_name,),
+    )
+    shelves = cur.fetchall()
+  else:
+    cur.execute(
+      """
+      SELECT Name, Id, CreationDate, LastModified, _IsDeleted, _IsVisible, _IsSynced
+      FROM Shelf
+      ORDER BY Name
+      """
+    )
+    shelves = cur.fetchall()
+  for s in shelves:
+    deleted = is_shelf_deleted(s)
+    if deleted and filter_name is None:
+      continue
+    if filter_name and deleted:
+      continue
+    cur.execute(
+      f"""
+      SELECT sc.ContentId, sc.DateModified
+      FROM ShelfContent sc
+      WHERE sc.ShelfName = ?
+        AND {sql_not_deleted("sc._IsDeleted")}
+      """,  # nosec B608
+      (s["Name"],),
+    )
+    items = cur.fetchall()
+    print(f"Collection: {s['Name']}")
+    print(
+      f"  Id: {s['Id']} | Created: {s['CreationDate']} | Modified: {s['LastModified']}"
+    )
+    print(
+      f"  Visible: {s['_IsVisible']} | Synced: {s['_IsSynced']} | Books: {len(items)}"
+    )
+    if not items:
+      print("  (no books)")
+      print()
+      continue
+    for it in items:
+      cid = it["ContentId"]
+      title, author = get_book_info(cur, cid)
+      if not title:
+        title = "(unknown)"
+      if not author:
+        author = ""
+      local = uri_to_local_path(cid, mount_root)
+      if not local:
+        if cid and cid.startswith("/"):
+          local = Path(mount_root) / cid.lstrip("/")
+      exists = local.exists() if local else False
+      line = f"  - {title}"
+      if author:
+        line += f" by {author}"
+      line += f" | {cid}"
+      line += f" | on_disk={exists}"
+      if local:
+        line += f" ({local})"
+      print(line)
+    print()
+  if filter_name and not shelves:
+    print(f"Collection not found: {filter_name}")
+  conn.close()
+  return 0
 
 
 def plan_tags_to_collections(db_path, mount_root, books, ignore):

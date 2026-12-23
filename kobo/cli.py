@@ -1,13 +1,12 @@
 import argparse
-from pathlib import Path
 
 from .backups import list_backups
 from .calibre import build_metadata_index, load_metadata_calibre, resolve_metadata_path
 from .constants import CALIBRE_METADATA, DB_NAME, KOBO_DIR
-from .db import connect_db, find_kobo_db, is_shelf_deleted, sql_not_deleted, warn_if_untested_db
-from .paths import get_mount_root, uri_to_local_path
+from .db import find_kobo_db, warn_if_untested_db
+from .paths import get_mount_root
 from .series import apply_series_sync, plan_create_missing, plan_series_sync
-from .shelves import get_book_info, plan_tags_to_collections, apply_tags_to_collections
+from .shelves import list_collections, plan_tags_to_collections, apply_tags_to_collections
 from .utils import format_age, format_size
 
 
@@ -44,83 +43,7 @@ def cmd_series_sync(args):
 
 
 def cmd_collections_list(args):
-  db_path = args.db_path
-  mount_root = get_mount_root(db_path)
-  conn = connect_db(db_path)
-  cur = conn.cursor()
-  filter_name = getattr(args, "name", None)
-  if filter_name:
-    cur.execute(
-      """
-      SELECT Name, Id, CreationDate, LastModified, _IsDeleted, _IsVisible, _IsSynced
-      FROM Shelf
-      WHERE Name = ?
-      ORDER BY Name
-      """,
-      (filter_name,),
-    )
-    shelves = cur.fetchall()
-  else:
-    cur.execute(
-      """
-      SELECT Name, Id, CreationDate, LastModified, _IsDeleted, _IsVisible, _IsSynced
-      FROM Shelf
-      ORDER BY Name
-      """
-    )
-    shelves = cur.fetchall()
-  for s in shelves:
-    deleted = is_shelf_deleted(s)
-    if deleted and filter_name is None:
-      continue
-    if filter_name and deleted:
-      continue
-    cur.execute(
-      f"""
-      SELECT sc.ContentId, sc.DateModified
-      FROM ShelfContent sc
-      WHERE sc.ShelfName = ?
-        AND {sql_not_deleted("sc._IsDeleted")}
-      """,  # nosec B608
-      (s["Name"],),
-    )
-    items = cur.fetchall()
-    print(f"Collection: {s['Name']}")
-    print(
-      f"  Id: {s['Id']} | Created: {s['CreationDate']} | Modified: {s['LastModified']}"
-    )
-    print(
-      f"  Visible: {s['_IsVisible']} | Synced: {s['_IsSynced']} | Books: {len(items)}"
-    )
-    if not items:
-      print("  (no books)")
-      print()
-      continue
-    for it in items:
-      cid = it["ContentId"]
-      title, author = get_book_info(cur, cid)
-      if not title:
-        title = "(unknown)"
-      if not author:
-        author = ""
-      local = uri_to_local_path(cid, mount_root)
-      if not local:
-        if cid and cid.startswith("/"):
-          local = Path(mount_root) / cid.lstrip("/")
-      exists = local.exists() if local else False
-      line = f"  - {title}"
-      if author:
-        line += f" by {author}"
-      line += f" | {cid}"
-      line += f" | on_disk={exists}"
-      if local:
-        line += f" ({local})"
-      print(line)
-    print()
-  if filter_name and not shelves:
-    print(f"Collection not found: {filter_name}")
-  conn.close()
-  return 0
+  return list_collections(args.db_path, get_mount_root(args.db_path), getattr(args, "name", None))
 
 
 def cmd_tags_to_collections(args):
