@@ -11,7 +11,8 @@ from .db import (
   sql_not_deleted
 )
 
-from .backups import backup_path, list_backups, format_age, format_size
+from .backups import backup_path, list_backups
+from .utils import format_size, format_age
 
 from .constants import (
   DB_NAME, KOBO_DIR, ENV_VAR, ONBOARD_PREFIX, CALIBRE_METADATA, EBOOK_SUFFIXES, BACKUP_SUFFIX
