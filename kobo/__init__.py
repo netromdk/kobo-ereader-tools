@@ -14,9 +14,12 @@ from .db import (
 from .backups import backup_path, list_backups
 from .utils import format_size, format_age
 
-from .constants import (
-  DB_NAME, KOBO_DIR, ENV_VAR, ONBOARD_PREFIX, CALIBRE_METADATA, EBOOK_SUFFIXES, BACKUP_SUFFIX
+from .paths import (
+  get_mount_root, uri_to_local_path, find_metadata_calibre, content_id_path, find_file_on_mount,
+  file_to_content_id
 )
+
+from .constants import DB_NAME, KOBO_DIR, ENV_VAR, CALIBRE_METADATA, EBOOK_SUFFIXES, BACKUP_SUFFIX
 
 
 def positive_int(value):
@@ -125,58 +128,10 @@ def add_to_shelf(cur, shelf_name, cid, now):
   cur.execute("UPDATE Shelf SET LastModified = ? WHERE Name = ?", (now, shelf_name))
 
 
-def get_mount_root(db_path):
-  p = Path(db_path).resolve()
-  if p.name == DB_NAME and p.parent.name == KOBO_DIR:
-    return p.parent.parent
-  return p.parent
-
-
-def uri_to_local_path(content_id, mount_root):
-  if content_id and content_id.startswith(ONBOARD_PREFIX):
-    rel = content_id[len(ONBOARD_PREFIX):]
-    if rel.startswith("/"):
-      rel = rel[1:]
-    return Path(mount_root) / rel
-  return None
-
-
-def find_metadata_calibre(mount_root):
-  p = Path(mount_root) / CALIBRE_METADATA
-  if p.is_file():
-    return p
-  return None
-
-
 def load_metadata_calibre(path):
   with open(path, "r", encoding="utf-8") as f:
     data = json.load(f)
   return data
-
-
-def find_file_on_mount(mount_root, lpath):
-  if not lpath:
-    return None
-  p1 = Path(mount_root) / lpath
-  if p1.is_file():
-    return p1
-  base = os.path.basename(lpath)
-  p2 = Path(mount_root) / base
-  if p2.is_file():
-    return p2
-  for root, _, files in os.walk(mount_root):
-    if base in files:
-      return Path(root) / base
-  return None
-
-
-def file_to_content_id(local_path, mount_root):
-  try:
-    rel = local_path.resolve().relative_to(mount_root.resolve())
-  except Exception:
-    return None
-  rel_str = str(rel).replace("\\", "/")
-  return ONBOARD_PREFIX + rel_str
 
 
 def get_all_content_ids(db_path):
@@ -246,12 +201,6 @@ def series_number_float(value):
     return float(value)
   except (TypeError, ValueError):
     return None
-
-
-def content_id_path(cid):
-  if cid and cid.startswith("file://"):
-    return cid[len("file://"):]
-  return cid
 
 
 def load_content_rows_by_path(cur):
