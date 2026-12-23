@@ -16,13 +16,19 @@ ENV_VAR = "KOBO_DB"
 ONBOARD_PREFIX = "file:///mnt/onboard/"
 CALIBRE_METADATA = "metadata.calibre"
 EBOOK_SUFFIXES = (".epub", ".pdf", ".mobi", ".cbz", ".cbr")
+KOBO_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+BACKUP_TIME_FORMAT = "%Y%m%d_%H%M%S"
+BACKUP_TIME_RE = r"\d{4}\d{2}\d{2}_\d{2}\d{2}\d{2}"
+BACKUP_SUFFIX = ".bak"
+
 
 def now_kobo():
-  return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+  return datetime.now(timezone.utc).strftime(KOBO_TIME_FORMAT)
 
 
 def backup_path(db_path):
-  base = Path(f"{db_path}.{datetime.now():%Y%m%d_%H%M%S}.bak")
+  stamp = datetime.now().strftime(BACKUP_TIME_FORMAT)
+  base = Path(f"{db_path}.{stamp}{BACKUP_SUFFIX}")
   path = base
   n = 1
   while path.exists():
@@ -34,7 +40,8 @@ def backup_path(db_path):
 def list_backups(db_path):
   # List the timestamped .bak files with potential nonduplications and the end, like ".3".
   pattern = re.compile(
-    r"^" + re.escape(str(db_path)) + r"\.(\d{8}_\d{6})\.bak(?:\.(\d+))?$"
+    r"^" + re.escape(str(db_path)) + r"\.(" + BACKUP_TIME_RE + r")"
+    + re.escape(BACKUP_SUFFIX) + r"(?:\.(\d+))?$"
   )
   found = []
   for entry in Path(db_path).parent.iterdir():
@@ -42,7 +49,7 @@ def list_backups(db_path):
     if not m or not entry.is_file():
       continue
     try:
-      created = datetime.strptime(m.group(1), "%Y%m%d_%H%M%S")
+      created = datetime.strptime(m.group(1), BACKUP_TIME_FORMAT)
     except ValueError:
       continue
     collision = int(m.group(2) or 0)
