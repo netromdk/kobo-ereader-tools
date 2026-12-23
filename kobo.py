@@ -84,13 +84,13 @@ def format_age(created):
   return f"{days}d ago"
 
 
-def non_negative_int(value):
+def positive_int(value):
   try:
     n = int(value)
   except ValueError as exc:
-    raise argparse.ArgumentTypeError("expected a non-negative integer") from exc
-  if n < 0:
-    raise argparse.ArgumentTypeError("expected a non-negative integer")
+    raise argparse.ArgumentTypeError("expected an integer >= 1") from exc
+  if n < 1:
+    raise argparse.ArgumentTypeError("expected an integer >= 1")
   return n
 
 
@@ -1040,11 +1040,11 @@ def build_parser():
   )
   selection = sp_backups.add_mutually_exclusive_group()
   selection.add_argument(
-    "--keep", type=non_negative_int, metavar="N",
+    "--keep", type=positive_int, metavar="N",
     help="Keep only the N newest backups (dry-run unless --yes)",
   )
   selection.add_argument(
-    "--prune", type=non_negative_int, metavar="N",
+    "--prune", type=positive_int, metavar="N",
     help="Remove the N oldest backups (dry-run unless --yes)",
   )
   selection.add_argument(
