@@ -1,0 +1,11 @@
+DB_NAME = "KoboReader.sqlite"
+KOBO_DIR = ".kobo"
+ENV_VAR = "KOBO_DB"
+ONBOARD_PREFIX = "file:///mnt/onboard/"
+CALIBRE_METADATA = "metadata.calibre"
+EBOOK_SUFFIXES = (".epub", ".pdf", ".mobi", ".cbz", ".cbr")
+KOBO_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+BACKUP_TIME_FORMAT = "%Y%m%d_%H%M%S"
+BACKUP_TIME_RE = r"\d{4}\d{2}\d{2}_\d{2}\d{2}\d{2}"
+BACKUP_SUFFIX = ".bak"
+TESTED_DB_VERSION = 176  # Via "version.DbVersion".

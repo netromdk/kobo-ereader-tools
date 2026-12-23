@@ -8,19 +8,10 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-
-DB_NAME = "KoboReader.sqlite"
-KOBO_DIR = ".kobo"
-ENV_VAR = "KOBO_DB"
-ONBOARD_PREFIX = "file:///mnt/onboard/"
-CALIBRE_METADATA = "metadata.calibre"
-EBOOK_SUFFIXES = (".epub", ".pdf", ".mobi", ".cbz", ".cbr")
-KOBO_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-BACKUP_TIME_FORMAT = "%Y%m%d_%H%M%S"
-BACKUP_TIME_RE = r"\d{4}\d{2}\d{2}_\d{2}\d{2}\d{2}"
-BACKUP_SUFFIX = ".bak"
-TESTED_DB_VERSION = 176  # Via "version.DbVersion".
-
+from .constants import (
+  DB_NAME, KOBO_DIR, ENV_VAR, ONBOARD_PREFIX, CALIBRE_METADATA, EBOOK_SUFFIXES, KOBO_TIME_FORMAT,
+  BACKUP_TIME_FORMAT, BACKUP_TIME_RE, BACKUP_SUFFIX, TESTED_DB_VERSION
+)
 
 def now_kobo():
   return datetime.now(timezone.utc).strftime(KOBO_TIME_FORMAT)
