@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -28,6 +29,62 @@ def backup_path(db_path):
     path = Path(f"{base}.{n}")
     n += 1
   return str(path)
+
+
+def list_backups(db_path):
+  # List the timestamped .bak files with potential nonduplications and the end, like ".3".
+  pattern = re.compile(
+    r"^" + re.escape(str(db_path)) + r"\.(\d{8}_\d{6})\.bak(?:\.(\d+))?$"
+  )
+  found = []
+  for entry in Path(db_path).parent.iterdir():
+    m = pattern.fullmatch(str(entry))
+    if not m or not entry.is_file():
+      continue
+    try:
+      created = datetime.strptime(m.group(1), "%Y%m%d_%H%M%S")
+    except ValueError:
+      continue
+    collision = int(m.group(2) or 0)
+    found.append(((created, collision), created, entry))
+  found.sort(key=lambda item: item[0], reverse=True)
+  return [(created, entry) for _, created, entry in found]
+
+
+def format_size(size):
+  value = float(size)
+  for unit in ("B", "KiB", "MiB"):
+    if value < 1024:
+      return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+    value /= 1024
+  return f"{value:.1f} GiB"
+
+
+def format_age(created):
+  seconds = max(0, int((datetime.now() - created).total_seconds()))
+  if seconds < 60:
+    return f"{seconds}s ago"
+  minutes = seconds // 60
+  if minutes < 60:
+    return f"{minutes}m ago"
+  hours = minutes // 60
+  if hours < 24:
+    return f"{hours}h ago"
+  days = hours // 24
+  rem_hours = hours % 24
+  if rem_hours:
+    return f"{days}d {rem_hours}h ago"
+  return f"{days}d ago"
+
+
+def non_negative_int(value):
+  try:
+    n = int(value)
+  except ValueError as exc:
+    raise argparse.ArgumentTypeError("expected a non-negative integer") from exc
+  if n < 0:
+    raise argparse.ArgumentTypeError("expected a non-negative integer")
+  return n
 
 
 def connect_db(db_path, read_only=True):
@@ -885,6 +942,48 @@ def cmd_update(args):
   return 0
 
 
+def cmd_backups(args):
+  db_path = args.db_path
+  backups = list_backups(db_path)
+  keep = getattr(args, "keep", None)
+  prune = getattr(args, "prune", None)
+  print(f"Backups: {len(backups)}")
+  for created, entry in backups:
+    age = format_age(created)
+    size = format_size(entry.stat().st_size)
+    print(f"  {entry} | {size} | {age}")
+  if keep is None and prune is None and not getattr(args, "prune_all", False):
+    return 0
+  if getattr(args, "prune_all", False):
+    to_remove = list(backups)
+  elif keep is not None:
+    to_remove = backups[keep:]
+  else:
+    to_remove = backups[-prune:] if prune else []
+  if not to_remove:
+    print("No backups to prune")
+    return 0
+  if getattr(args, "dry_run", False) or not getattr(args, "yes", False):
+    for _, entry in to_remove:
+      print(f"Would remove backup: {entry}")
+    print("Dry run complete. Use --yes to prune backups.")
+    return 0
+  for _, entry in to_remove:
+    print(f"Will remove backup: {entry}")
+  try:
+    answer = input(f"Remove {len(to_remove)} backup(s)? [yes/no]: ")
+  except EOFError:
+    answer = ""
+  if answer.strip().lower() not in ("y", "yes"):
+    print("Aborted.")
+    return 1
+  for _, entry in to_remove:
+    entry.unlink()
+    print(f"Removed backup: {entry}")
+  print(f"Done. Removed {len(to_remove)} backup(s).")
+  return 0
+
+
 def build_parser():
   p = argparse.ArgumentParser(
     prog="kobo.py",
@@ -929,6 +1028,27 @@ def build_parser():
   )
   sp_update.add_argument("--ignore-tags", help="Comma separated tags to ignore")
   sp_update.set_defaults(func=cmd_update)
+  sp_backups = sub.add_parser(
+    "backups", aliases=["b"], help="List or prune timestamped SQLite backups"
+  )
+  selection = sp_backups.add_mutually_exclusive_group()
+  selection.add_argument(
+    "--keep", type=non_negative_int, metavar="N",
+    help="Keep only the N newest backups (dry-run unless --yes)",
+  )
+  selection.add_argument(
+    "--prune", type=non_negative_int, metavar="N",
+    help="Remove the N oldest backups (dry-run unless --yes)",
+  )
+  selection.add_argument(
+    "--prune-all", action="store_true",
+    help="Remove all matching backups (dry-run unless --yes)",
+  )
+  sp_backups.add_argument("--dry-run", action="store_true", help="Show changes without applying")
+  sp_backups.add_argument(
+    "--yes", action="store_true", help="Delete pruned backups after yes/no confirmation"
+  )
+  sp_backups.set_defaults(func=cmd_backups)
   return p
 
 
