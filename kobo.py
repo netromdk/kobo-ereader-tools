@@ -20,6 +20,7 @@ KOBO_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 BACKUP_TIME_FORMAT = "%Y%m%d_%H%M%S"
 BACKUP_TIME_RE = r"\d{4}\d{2}\d{2}_\d{2}\d{2}\d{2}"
 BACKUP_SUFFIX = ".bak"
+TESTED_DB_VERSION = 176  # Via "version.DbVersion".
 
 
 def now_kobo():
@@ -113,6 +114,32 @@ def is_kobo_db(path):
     return required.issubset(tables)
   except sqlite3.Error:
     return False
+
+
+def warn_if_untested_db(db_path):
+  version = None
+  try:
+    conn = connect_db(db_path)
+    row = conn.execute("SELECT version FROM DbVersion LIMIT 1").fetchone()
+    conn.close()
+    if row is not None:
+      version = int(row[0])
+  except (sqlite3.Error, OSError, TypeError, ValueError):
+    version = None
+
+  if version is None:
+    print(
+      "WARNING: could not determine Kobo DB version. Results may be unreliable.",
+      file=sys.stderr,
+    )
+    return
+  if version > TESTED_DB_VERSION:
+    print(
+      "WARNING: Kobo DB version "
+      f"{version} is newer than the tested version ({TESTED_DB_VERSION}). "
+      "Results may be unreliable.",
+      file=sys.stderr,
+    )
 
 
 def _candidates_from_dir(base):
@@ -1064,6 +1091,7 @@ def main(argv=None):
   args = parser.parse_args(argv)
   db_path = find_kobo_db(explicit=args.db, kobo_root=args.kobo_root)
   args.db_path = db_path
+  warn_if_untested_db(db_path)
   print(f"Using SQLite: {db_path}")
   if hasattr(args, "func"):
     return args.func(args)
